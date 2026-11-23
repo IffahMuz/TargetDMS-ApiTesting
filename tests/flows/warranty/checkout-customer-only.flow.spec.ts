@@ -2,7 +2,7 @@ import { expect } from '@playwright/test';
 import { test } from '../../../src/fixtures';
 import { pace } from '../../../src/pace';
 import { checkoutParams } from '../../../src/warranty-rules';
-import { addPart, cashPayment, checkout, claimsOf, createClaim, createWorkOrder, getOrder, invoicesOf, json, WorkOrder, PART_PRICE } from '../../../src/warranty-helpers';
+import { addPart, amountDue, cashPayment, checkout, claimsOf, createClaim, createWorkOrder, getOrder, invoicesOf, json, WorkOrder, PART_PRICE } from '../../../src/warranty-helpers';
 
 test.beforeEach(pace);
 
@@ -15,6 +15,7 @@ test.describe.serial('Checkout: the customer pays now, then the warrantor is bil
 
   let wo: WorkOrder;
   let claimId = '';
+  let due = 0;   // the normal part plus its tax, read from the order
 
   test('1. Start with one part under warranty and one normal part', async ({ request }) => {
     wo = await createWorkOrder(request, `AUTOMATION-${Date.now()}`);
@@ -22,11 +23,13 @@ test.describe.serial('Checkout: the customer pays now, then the warrantor is bil
     await addPart(request, wo, claimId);
     await addPart(request, wo);
     expect((await getOrder(request, wo.orderId)).invoices[0].invoiceAmount).toBeCloseTo(PART_PRICE, 2);
+    due = await amountDue(request, wo.orderId);
+    expect(due, 'the customer owes at least the part price').toBeGreaterThanOrEqual(PART_PRICE);
   });
 
   test('2. The customer pays cash for the normal part and checkout works', async ({ request }) => {
     test.skip(!claimId, 'setup failed');
-    const res = await checkout(request, wo.orderId, { ...checkoutParams('CustomerOnly', []), paymentAction: 'LeaveAsDeposit', payments: [cashPayment(wo, PART_PRICE)] });
+    const res = await checkout(request, wo.orderId, { ...checkoutParams('CustomerOnly', []), paymentAction: 'LeaveAsDeposit', payments: [cashPayment(wo, due)] });
     const body = await json(res);
     expect(res.status(), JSON.stringify(body).slice(0, 300)).toBe(200);
     expect(body.message).toContain('Order checkout completed successfully');
@@ -40,7 +43,7 @@ test.describe.serial('Checkout: the customer pays now, then the warrantor is bil
     const paid = invoices.find((i) => i.invoiceStatusId === 'Closed')!;
     const open = invoices.find((i) => i.invoiceStatusId === 'Open')!;
     expect(paid.invoiceParts.map((p: any) => p.moreInfo ?? null)).toEqual([null]);
-    expect(paid.payments.map((p: any) => Math.abs(p.amount))).toEqual([PART_PRICE]);
+    expect(paid.payments.map((p: any) => Math.abs(p.amount))).toEqual([due]);
     expect(open.invoiceAmount, 'nothing left for the customer to pay').toBe(0);
     expect(open.invoiceParts).toHaveLength(1);
     expect(JSON.parse(open.invoiceParts[0].moreInfo)).toEqual({ WarrantyClaimId: claimId });

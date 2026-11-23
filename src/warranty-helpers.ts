@@ -83,6 +83,12 @@ export async function createClaim(request: APIRequestContext, wo: WorkOrder, lab
 }
 
 /** A cash payment. paymentInfo and everestPaymentInfo MUST be JSON text (the server parses them; plain text returns 502). */
+/** What the customer must pay at checkout: the open invoice's amount plus its tax (invoiceAmount does not include tax). */
+export async function amountDue(request: APIRequestContext, orderId: number): Promise<number> {
+  const inv = (await getOrder(request, orderId)).invoices[0];
+  return Math.round((Number(inv.invoiceAmount) + Number(inv.invoiceTaxes ?? 0)) * 100) / 100;
+}
+
 export function cashPayment(wo: WorkOrder, amount: number, over: Record<string, unknown> = {}) {
   const info = JSON.stringify({ source: 'AUTOMATION' });
   return {
