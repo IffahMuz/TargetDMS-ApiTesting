@@ -6,21 +6,42 @@ Request chain under test: this suite -> TargetDMS API (.NET) -> Everest API -> I
 
 ## Where the code lives
 
-This project is kept in two git repositories. Both hold the same `main` branch.
+This project is kept in two git repositories. Azure DevOps is where changes are reviewed; GitHub keeps a copy of the same `main`.
 
 | Repository | Address | Git remote name |
 |---|---|---|
 | Azure DevOps (the team's test repo) | `https://dev.azure.com/ConstellationDealer/Ideal%20Agile/_git/TargetService.TestAutomation` (project `Ideal Agile`, repo `TargetService.TestAutomation`) | `ado` |
 | GitHub | `https://github.com/IffahMuz/TargetDMS-ApiTesting` | `origin` |
 
-To publish a change, commit it and push `main` to both:
+### Making a change (branch and pull request)
 
-```
-git push ado main
-git push origin main
-```
+Nobody pushes to `main` directly. Every change goes through a pull request in Azure DevOps:
 
-Pull the remote README first if the push is refused (`git fetch ado`, then merge). Never commit `.env`: it holds the logins and the Azure DevOps token.
+1. Start a branch from the latest `main` in Azure DevOps. Branch names follow the team convention `feature/<first three letters of your name>/<work item id>/<short_description>`, for example `feature/iff/188124/warrantor_only_checkout`.
+
+   ```
+   git fetch ado
+   git switch -c feature/iff/188124/warrantor_only_checkout ado/main
+   ```
+
+2. Commit on the branch and push the branch to Azure DevOps only:
+
+   ```
+   git push -u ado feature/iff/188124/warrantor_only_checkout
+   ```
+
+3. Open a pull request into `main` in Azure DevOps, add reviewers, link the work item (the **+** next to "Work items"; writing the number in the description does not link it), and complete it once approved.
+4. After it is merged, update your `main` and copy it to GitHub (only when GitHub has nothing that Azure DevOps lacks):
+
+   ```
+   git fetch ado
+   git switch main
+   git merge --ff-only ado/main
+   git push origin ado/main:refs/heads/main
+   git branch -d feature/iff/188124/warrantor_only_checkout
+   ```
+
+Keep one short branch per change. Feature branches are not pushed to GitHub. `main` has no branch policy yet, so nothing technically stops a direct push: the rule depends on everyone following it. Never commit `.env`: it holds the logins and the Azure DevOps token.
 
 The defects created from the dashboard go to the Azure DevOps board of project `TargetDMS` (see "Reading the results"), which is a different project from the code repo above.
 
@@ -40,14 +61,30 @@ Start the live runner (the app does this for you when you ask it to run):
 npm run dashboard
 ```
 
-Open **http://localhost:9000/runner** and click a module. The live dashboard opens in a new tab for that module:
+Open **http://localhost:9000/runner** (Home) and click a module. The module page opens in a new tab, titled `Home › <module>`:
 
 - The module's tests are listed straight away as "waiting". Nothing is sent to the API yet, and no earlier run is shown.
 - **Run** starts the module. The page updates as each test finishes: counts, the test being run, and the requests and responses of every test.
 - **Stop** stops the run. Tests that never ran are shown as skipped.
 - **Reset** clears the page back to the waiting list and the Run button.
-- Saved runs are listed as `Module - date - time - day` and can be reopened from the "Saved runs" list. The header shows when the run started, when it ended and how long it took.
+- The header shows when the run started, when it ended and how long it took.
 - Modules that check orders out ask for confirmation when you click Run.
+- While the suite waits for the request limit (see "Rate limits"), the "Running now" box says so and counts down, so a paused run does not look stuck.
+- Opening a test that has not run yet shows the requests and responses from the newest saved run that has it, with a note naming that run.
+- Once a run has finished, **Generate Report** (right of the tabs) opens a report of that run, which can be downloaded as a PDF.
+
+Every page has a menu (the ☰ button at the top left):
+
+| Item | What it opens |
+|---|---|
+| Home | The module boxes (`/runner`) |
+| Report Analysis | Compares two saved runs of the same module from the last 7 days: counts, pie and bar charts, what improved or got worse in Run 2, and a **Download PDF** button |
+| Coverage | Which Swagger endpoints have tests, for the whole suite |
+| Modules | Opens any module page |
+| Saved runs | Reopens a finished run (listed as `Module - date - time - day`, last 7 days) |
+| Dark / Light | Switches the colour theme on every page (remembered in the browser) |
+
+Request and response bodies are shown as coloured, indented JSON with a **Copy** button.
 
 Every failed or known-defect row starts with a **What went wrong** box that explains the reason in plain words (for example "the connection to the test server was cut, that is a network problem and not a fault in the API"). The technical error stays below it.
 
@@ -55,7 +92,7 @@ Plain `npm test` also works while the dashboard is running, and the results stre
 
 ### Logging in
 
-The suite logs in **once per run**. If the saved token is still valid (more than 10 minutes left), the runner reuses it and makes no login call at all. The login tests are the only ones that log in again, and they are skipped unless `SINGLE_LOGIN=false` (the "Login and tokens" module sets it). Never run with a wrong password: it can lock the account.
+The suite logs in **once per run**. If the saved token is still valid (more than 10 minutes left), the runner reuses it and makes no login call at all. If the token stops working part way through a long run (a 401 on a call made with the suite's own token), the suite logs in again **once** and repeats the call; it never tries more than once per 5 minutes, and after a failed login it stops trying for the rest of the run. The login tests are the only ones that log in again, and they are skipped unless `SINGLE_LOGIN=false` (the "Login and tokens" module sets it). Never run with a wrong password: it can lock the account.
 
 ### Switches (environment variables)
 
@@ -66,13 +103,16 @@ The suite logs in **once per run**. If the saved token is still valid (more than
 | `SINGLE_LOGIN=true` | Only global setup calls `Auth/Login`; the tests that log in again are skipped. |
 | `SKIP_TOKEN_REVOKE=true` | Skips the revoke test (a revoked token keeps working, which is a known defect). |
 | `REUSE_TOKEN=true` | Set by the runner when it passes a valid `API_TOKEN`: global setup makes no login call. |
+| `RELOGIN_ON_401=false` | Turns off the single re-login after a 401. |
+| `REQUEST_BUDGET` | Calls allowed per 3 minutes (default 80). `0` turns the throttle off. |
+| `RUN_HISTORY_DAYS` | How many days of saved runs are offered (default 7). |
 | `LIST_ONLY=true` | Set by the runner when it only lists a module's tests: the report files and the dashboard reporter are switched off, so listing changes nothing. |
 | `DASHBOARD_PORT` | Port of the dashboard (default 9000). |
 | `WORK_DIR` | Where the token cache, saved runs and Playwright output go (default: the system temp folder, outside OneDrive). |
 
 ### Rate limits
 
-The API allows 100 requests per 3 minutes per user and 150 per IP. The suite throttles itself to 80 per 3 minutes (`src/fixtures.ts`), so a long run may pause. Login and a few user endpoints allow only 5 calls per 3 minutes per path, so avoid repeated login runs.
+The API allows 100 requests per 3 minutes per user and 150 per IP. The suite throttles itself to 80 per 3 minutes (`src/fixtures.ts`), so a long run pauses now and then, usually for a minute or two. If the server still answers 429 "too many requests", the call waits about 3 minutes and is sent once more. The dashboard shows both kinds of pause. Login and a few user endpoints allow only 5 calls per 3 minutes per path, so avoid repeated login runs.
 
 ## What is covered
 
@@ -92,7 +132,7 @@ The API allows 100 requests per 3 minutes per user and 150 per IP. The suite thr
 
 The module list of the runner is `scripts/modules.js` (each module names its test files, an optional title filter and any switches it needs). Add new test files there so they appear on the runner page. The runner starts Playwright itself without a shell, so a title filter such as `Deposit|PAY-DEF` is passed on unchanged.
 
-Not covered yet: card payments (they need the card gateway), the three warranty checkout groups unless `RUN_CHECKOUT=true`, and the inventory count flow.
+Not covered yet: card payments (they need the card gateway) and `POST /PickList/{dealerGuid}`. The warranty checkouts and the checkouts with deposits only run with `RUN_CHECKOUT=true` (their modules and Everything set it).
 
 ## Reading the results
 
@@ -105,6 +145,8 @@ Not covered yet: card payments (they need the card gateway), the three warranty 
 - A test judges correct behavior. If the API is wrong, add the test to `tests/defects/` with `[known defect]` in the title instead of changing the expectation.
 - Orders that have a payment cannot be deleted through the API, so payment tests reuse two standing orders (ids kept in the work folder) instead of creating new ones every run.
 - Connection drops (`ECONNRESET`, timeouts) happen against the test environment. Use `transient()` from `src/payment-helpers.ts` only for reads and for requests that must be refused. Never use it for a request that records money.
+- What a customer owes is the invoice's `invoiceAmount` **plus** `invoiceTaxes` (before any checkout, `invoiceAmount` leaves tax out). Read it from the order (`amountDue()` in `src/warranty-helpers.ts`) instead of paying the part price. After a "warrantor only" checkout the open invoice's `invoiceAmount` already includes the tax, so take the amount owed before checking out.
+- "Warrantor only" checks out just the items under warranty onto their own closed warranty invoice. Everything else, including the job every new work order has, stays on the open original invoice, so the order stays `InProgress` until the customer checks out the rest.
 - Shared setup lives in `src/*-helpers.ts`. Keep specs short and put repeated steps in a helper.
 
 ## Source repos (read only)
