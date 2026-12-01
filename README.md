@@ -106,9 +106,12 @@ The suite logs in **once per run**. If the saved token is still valid (more than
 | `RELOGIN_ON_401=false` | Turns off the single re-login after a 401. |
 | `REQUEST_BUDGET` | Calls allowed per 3 minutes (default 80). `0` turns the throttle off. |
 | `RUN_HISTORY_DAYS` | How many days of saved runs are offered (default 7). |
+| `API_TOKEN` | A ready bearer token to use instead of logging in (it expires quickly). |
+| `REQUEST_TIMEOUT_MS` | How long each call may take before it fails as a timeout (default 30000). Raise it on days the test server is slow. |
+| `EXCLUDE` | Comma-separated endpoints the generic Swagger-driven tests leave out. |
 | `LIST_ONLY=true` | Set by the runner when it only lists a module's tests: the report files and the dashboard reporter are switched off, so listing changes nothing. |
 | `DASHBOARD_PORT` | Port of the dashboard (default 9000). |
-| `WORK_DIR` | Where the token cache, saved runs and Playwright output go (default: the system temp folder, outside OneDrive). |
+| `WORK_DIR` | Where the token cache, saved runs and Playwright output go (default: `%TEMP%\targetdms-api-tests`, outside OneDrive). Saved runs are the `runs\run-*.json` files there. |
 
 ### Rate limits
 
@@ -137,8 +140,27 @@ Not covered yet: card payments (they need the card gateway) and `POST /PickList/
 ## Reading the results
 
 - **Green** passed. **Purple** known server defect (the test asserts the correct behavior and still fails). **Red** unexpected failure. **Amber** skipped (the reason is shown on the row).
-- Known defects and failures can be sent to Azure DevOps: the **Create a defect on ADO** button on a row opens a page that shows the bug exactly as it will be created (title `[Automated API Defect] ...`, steps to reproduce, payloads, environment) and only creates it when you click. A **Delete** button removes the work item again (it goes to the Recycle Bin). Set `ADO_ORG_URL`, `ADO_PROJECT`, `ADO_AREA_PATH` and `ADO_PAT` in `.env`.
-- Reports are written to `reports/` (`api-report.html|json|csv`). `npm run report:detail` builds the detailed report.
+- Known defects and failures can be sent to Azure DevOps: the **Create a defect on ADO** button on a row opens a page that shows the bug exactly as it will be created (title `[Automated API Defect] ...`, steps to reproduce, payloads, environment) and only creates it when you click. A **Delete** button removes the work item again (it goes to the Recycle Bin). Set `ADO_ORG_URL`, `ADO_PROJECT`, `ADO_AREA_PATH` and `ADO_PAT` in `.env` (the PAT needs "Work Items (Read & write)"). Optional: `ADO_WORK_ITEM_TYPE` (default `Bug`), `ADO_ITERATION_PATH` and `ADO_ASSIGNED_TO`.
+- Reports are written to `reports/` (`api-report.html|json|csv`). `npm run report:detail` builds the detailed report, and `npm run report` opens Playwright's own HTML report of the last run.
+
+### Results that are not defects
+
+Check these before logging a failure as a defect:
+
+- **Timeouts, 502s and `ECONNRESET` / `ENOTFOUND`.** The test server has slow days. A run with many of these (27 November 2026: 7 timeouts and a 502) usually passes cleanly when run again. Rerun the failed tests first.
+- **NEG-19 off by one** (`payment-deposit-negative.spec.ts`, "Nothing was recorded by any refused request"). It compares the number of payments on the standing work order before and after the negative cases. The starting read now and then misses a payment that already exists, so it fails with, for example, 84 against 85 although every bad request was refused. Check the order's payment times before treating it as a defect.
+
+### Publishing tests to the Azure DevOps test plan
+
+`scripts/publish-test-cases.js` adds every test as a Test Case in the test plan (`ADO_PLAN_ID`, default 185673), in the suite of its runner module:
+
+```
+node scripts/publish-test-cases.js                  preview only: writes testdata/ado-test-case-preview.json, creates nothing
+node scripts/publish-test-cases.js --go             creates the cases that do not exist yet
+node scripts/publish-test-cases.js --go --limit 3   creates at most 3
+```
+
+`testdata/ado-test-case-map.json` records which test is which work item, so running it again only adds new tests. It uses the same `.env` settings as the defect button.
 
 ## Writing tests
 
@@ -147,6 +169,11 @@ Not covered yet: card payments (they need the card gateway) and `POST /PickList/
 - Connection drops (`ECONNRESET`, timeouts) happen against the test environment. Use `transient()` from `src/payment-helpers.ts` only for reads and for requests that must be refused. Never use it for a request that records money.
 - What a customer owes is the invoice's `invoiceAmount` **plus** `invoiceTaxes` (before any checkout, `invoiceAmount` leaves tax out). Read it from the order (`amountDue()` in `src/warranty-helpers.ts`) instead of paying the part price. After a "warrantor only" checkout the open invoice's `invoiceAmount` already includes the tax, so take the amount owed before checking out.
 - "Warrantor only" checks out just the items under warranty onto their own closed warranty invoice. Everything else, including the job every new work order has, stays on the open original invoice, so the order stays `InProgress` until the customer checks out the rest.
+- Some calls have real effects outside the test dealer and must never get a valid request:
+  - Notification send endpoints, `SendPayByLinkEmail` and the Transaction endpoints send real email or create real tokens and pay-by-link links. Test them with bad input only.
+  - `PurchaseOrder/Receive` changes stock permanently and cannot be undone. Use only the fake item id `999999999`.
+  - `User/RegisterEmail` is not tested.
+  - Payments are cash only, $10 each. Card payments need the card gateway.
 - Shared setup lives in `src/*-helpers.ts`. Keep specs short and put repeated steps in a helper.
 
 ## Source repos (read only)
